@@ -90,6 +90,9 @@ app.post('/payments', async (req, res) => {
     await new Promise(resolve => setTimeout(resolve, delayMs));
   }
 
+  // Skip delayed simulator processing if the caller disconnected.
+  if (res.destroyed) return;
+
   const existing = findPayment.get(orderId); //if same order comes multiple times
   if (existing && existing.status === 'SUCCESS') {
     return res.status(200).json(existing);

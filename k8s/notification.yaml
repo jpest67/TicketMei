@@ -33,11 +33,14 @@ kind: Service
 metadata:
   name: notification
   namespace: ticketmei
+  labels:
+    app: notification
 spec:
   selector:
     app: notification
   ports:
-    - port: 8003
+    - name: metrics
+      port: 8003
       targetPort: 8003
 ---
 apiVersion: v1

@@ -13,10 +13,7 @@ const redisReady = redisClient.connect();
 
 const orderLimiter = rateLimit({
   windowMs: 1000, 
-  limit: 5,
-  skip: req =>
-    process.env.ALLOW_K6_BYPASS === 'true' &&
-    (req.headers['user-agent'] || '').includes('k6-resilience'), 
+  limit: Number(process.env.ORDER_RATE_LIMIT || 5),
   store: new RedisStore({
     sendCommand: async (...args) => {
       await redisReady;
@@ -86,13 +83,18 @@ app.get('/events/:id', (req, res) => {
   catalogRequest.end();
 });
 
+// front door for a purchase request
+//app.post('/orders'...) handles clients POST /orders
+//orderLimitir applies the gateway's request limit
 app.post('/orders', orderLimiter, (req, res) => {
   const start = performance.now();
+  // when the request finishes record status and duration metrics
   res.on('finish', () => {
     gatewayCounter.labels(req.method, '/orders', String(res.statusCode)).inc();
     gatewayDuration.labels('/orders').observe((performance.now() - start) / 1000);
   });
 
+//tell it to forward the request to the order service
   const options = {
     hostname: 'order',
     port: 8002,
@@ -107,9 +109,11 @@ app.post('/orders', orderLimiter, (req, res) => {
     orderResponse.pipe(res);
   });
 
+  //if can't contact return 502
   orderRequest.on('error', () => {
     res.status(502).json({ error: 'Não foi possível contactar o Order' });
   });
+  //forwards request body; the response from order is passed back to client
   req.pipe(orderRequest);
 });
 

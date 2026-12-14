@@ -1,0 +1,5 @@
+# Only for the 50 orders/s resilience test. Normal limit remains 5/IP/s.
+services:
+  api-gateway:
+    environment:
+      ORDER_RATE_LIMIT: "100"

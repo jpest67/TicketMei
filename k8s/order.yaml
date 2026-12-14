@@ -33,11 +33,14 @@ kind: Service
 metadata:
   name: order
   namespace: ticketmei
+  labels:
+    app: order
 spec:
   selector:
     app: order
   ports:
-    - port: 8002
+    - name: metrics
+      port: 8002
       targetPort: 8002
 ---
 apiVersion: v1

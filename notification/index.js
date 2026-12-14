@@ -45,7 +45,7 @@ app.get('/metrics', async (req, res) => {
 
 async function connectRabbitMQ() {
   try {
-    const connection = await amqp.connect(process.env.RABBITMQ_URL || 'amqp://rabbitmq:5672');
+    const connection = await amqp.connect(rabbitMqConnectionOptions());
     const channel = await connection.createChannel();
     const queue = 'order_created';
 
@@ -67,7 +67,7 @@ async function connectRabbitMQ() {
             };
             guardarNotificacao(notificacao);
             console.log(JSON.stringify(notificacao));
-            notificationsProcessedTotal.inc({ status: 'SENT' });
+            notificationsProcessedTotal.inc({ status: 'SENT' }); //simulation
             channel.ack(msg);
           } catch (error) {
             console.error('Erro ao registar a notificação:', error.message);
@@ -83,6 +83,28 @@ async function connectRabbitMQ() {
     console.error("Connection error, retrying in 5 seconds...", error.message);
     setTimeout(connectRabbitMQ, 5000);
   }
+}
+
+function rabbitMqConnectionOptions() {
+  if (process.env.RABBITMQ_URL) return process.env.RABBITMQ_URL;
+
+  const hostname = process.env.RABBITMQ_HOST;
+  if (!hostname) return 'amqp://rabbitmq:5672';
+
+  const username = process.env.RABBITMQ_USER;
+  const password = process.env.RABBITMQ_PASSWORD;
+  if (!username || !password) {
+    throw new Error('RABBITMQ_USER and RABBITMQ_PASSWORD are required when RABBITMQ_HOST is set');
+  }
+
+  return {
+    protocol: 'amqp',
+    hostname,
+    port: Number(process.env.RABBITMQ_PORT || 5672),
+    username,
+    password,
+    vhost: process.env.RABBITMQ_VHOST || '/'
+  };
 }
 
 app.listen(port, () => {

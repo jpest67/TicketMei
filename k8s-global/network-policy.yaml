@@ -1,0 +1,53 @@
+# The application endpoints also serve /metrics on the same ports.
+# Keep service-to-service traffic when enabling ingress isolation.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-app-and-prometheus
+  namespace: grupo02
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [api-gateway, catalog, order, notification, payment, inventory]
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - {protocol: TCP, port: 8000}
+        - {protocol: TCP, port: 8001}
+        - {protocol: TCP, port: 8002}
+        - {protocol: TCP, port: 8003}
+        - {protocol: TCP, port: 8004}
+        - {protocol: TCP, port: 8005}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - {protocol: TCP, port: 8000}
+        - {protocol: TCP, port: 8001}
+        - {protocol: TCP, port: 8002}
+        - {protocol: TCP, port: 8003}
+        - {protocol: TCP, port: 8004}
+        - {protocol: TCP, port: 8005}
+---
+# The Gateway is the public entry point; preserve NodePort/Ingress access.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-gateway-clients
+  namespace: grupo02
+spec:
+  podSelector:
+    matchLabels:
+      app: api-gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8000

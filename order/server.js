@@ -129,11 +129,32 @@ function guardarCompra(dados, evento) {
 
 let rabbitChannelPromise = null;
 
+function rabbitMqConnectionOptions() {
+  if (process.env.RABBITMQ_URL) return process.env.RABBITMQ_URL;
+
+  const hostname = process.env.RABBITMQ_HOST;
+  if (!hostname) return 'amqp://rabbitmq:5672';
+
+  const username = process.env.RABBITMQ_USER;
+  const password = process.env.RABBITMQ_PASSWORD;
+  if (!username || !password) {
+    throw new Error('RABBITMQ_USER and RABBITMQ_PASSWORD are required when RABBITMQ_HOST is set');
+  }
+
+  return {
+    protocol: 'amqp',
+    hostname,
+    port: Number(process.env.RABBITMQ_PORT || 5672),
+    username,
+    password,
+    vhost: process.env.RABBITMQ_VHOST || '/'
+  };
+}
+
 async function getRabbitChannel() {
   if (!rabbitChannelPromise) {
     rabbitChannelPromise = (async () => {
-      const rabbitUrl = process.env.RABBITMQ_URL || 'amqp://rabbitmq:5672';
-      const ligacao = await amqp.connect(rabbitUrl);
+      const ligacao = await amqp.connect(rabbitMqConnectionOptions());
       ligacao.on('error', erro => {
         console.error('Erro na ligação ao RabbitMQ:', erro.message);
         rabbitChannelPromise = null;
@@ -181,7 +202,7 @@ async function publicarCompra(compra) {
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 async function makePaymentCall(compra) {
-  // Try up to 3 times (1 initial + 2 retries with jitter) before throwing error to CB
+  // up to 3 tries (2 retries with jitter)
   let attempt = 0;
   const maxAttempts = 3;
 
@@ -206,16 +227,18 @@ async function makePaymentCall(compra) {
         return true;
       } else {
         paymentRequestsTotal.labels(resposta.status.toString()).inc();
-        throw new Error('Payment failed'); 
+        const erro = new Error('Payment failed');
+        erro.httpStatus = resposta.status;
+        throw erro;
       }
     } catch (erro) {
       if (erro.name === 'TimeoutError') {
          paymentRequestsTotal.labels('timeout').inc();
-      } else if (erro.message !== 'Payment failed') {
+      } else if (!erro.httpStatus) {
       paymentRequestsTotal.labels('network_error').inc();
       }
 // 500 responses were being counted as timeouts
-      if (attempt >= maxAttempts || paymentBreaker.opened) {
+      if (attempt >= maxAttempts || paymentBreaker.opened || erro.httpStatus < 500) {
         throw erro;
       }
       // Jitter: random delay between 100ms and 500ms
@@ -246,17 +269,61 @@ paymentBreaker.fallback((compra, error) => {
   return { fallback: true, message: error.message }; 
 });
 
-// validarCompra -> obterEvento -> guardarCompra -> publicarCompra -> respond to client
+// Order orchestrates the local transactions in Inventory and Payment.
+const sagaStarted = new prom.Counter({name:'saga_transactions_initiated_total', help:'Checkout sagas started'});
+const sagaSuccess = new prom.Counter({name:'saga_transactions_success_total', help:'Checkout sagas confirmed'});
+const sagaAborted = new prom.Counter({name:'saga_transactions_aborted_total', help:'Checkout sagas aborted'});
+const sagaCompensations = new prom.Counter({name:'saga_compensations_executed_total', help:'Inventory compensation attempts', labelNames:['outcome']});
+const sagaDuration = new prom.Histogram({name:'saga_duration_seconds', help:'Checkout saga duration', labelNames:['outcome'], buckets:[0.1,0.5,1,2,5,10,30]});
+
+async function inventoryCall(operation, compra) { //http client for inventory
+  const response = await fetch((process.env.INVENTORY_URL || 'http://inventory:8005') + '/inventory/' + operation, {
+    method:'POST', headers:{'Content-Type':'application/json'}, signal:AbortSignal.timeout(5000),
+    body:JSON.stringify({order_id:compra.id, event_id:compra.event_id, quantity:compra.quantity})
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(data.error || 'Inventory failed'); error.httpStatus = response.status; throw error;
+  }
+  return data;
+}
+function updateOrder(compra, status) {
+  db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status, compra.id);
+  compra.status = status;
+  ordersCounter.labels(status).inc();
+}
+async function compensate(compra) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await inventoryCall('release', compra);
+      sagaCompensations.labels('success').inc();
+      return true;
+    } catch (error) {
+      sagaCompensations.labels('failed').inc();
+      console.error('Inventory compensation failed:', compra.id, error.message);
+      if (attempt < 2) await sleep(100 + Math.floor(Math.random() * 400));
+    }
+  }
+  return false;
+}
+
+// validarCompra -> obterEvento -> guardarCompra (PENDING)
+// -> inventoryCall('reserve') -> paymentBreaker.fire(compra)
+// On uncertain reservation or payment failure:
+//   compensate(compra) -> inventoryCall('release')
+//   -> updateOrder(compra, 'FAILED' or 'COMPENSATION_PENDING')
+// On payment success:
+//   updateOrder(compra, 'CONFIRMED') -> publicarCompra(compra) -> HTTP 201nd to client
 app.post('/orders', async (req, res) => {
   //validation
-  const erro = validarCompra(req.body);
+  const erro = validarCompra(req.body); //checks for costumer ID, event, ID, quantity, email
   if (erro) {
     return res.status(400).json({ error: erro });
   }
   //get info from catalog
   let evento;
   try {
-    evento = await obterEvento(req.body.event_id);
+    evento = await obterEvento(req.body.event_id); //asks catalog for event
   } catch (erro) {
     console.error('Erro ao consultar o Catalog:', erro.message);
     return res.status(502).json({ error: 'Não foi possível consultar o Catalog' });
@@ -269,47 +336,56 @@ app.post('/orders', async (req, res) => {
   // saves order
   let compra;
   try {
-    compra = guardarCompra(req.body, evento);
+    compra = guardarCompra(req.body, evento); //creates ID, calculates total, saves ORDER as pending
   } catch (erro) {
     console.error('Erro ao guardar a compra:', erro.message);
     return res.status(500).json({ error: 'Não foi possível guardar a compra' });
   }
 
-  //call payment using Opossum Circuit Breaker
+  // saga is that thing when you need to cancel/abort an operation and in order to do that you need to "manually" revert previous operations
+  sagaStarted.inc();
+  const finishSaga = sagaDuration.startTimer(); //metrics
   try {
-    const paymentResult = await paymentBreaker.fire(compra);
-    
-    // Check if fallback was returned (meaning circuit is open or call failed)
-    if (paymentResult && paymentResult.fallback) {
-      db.prepare('UPDATE orders SET status = ? WHERE id = ?').run('FAILED', compra.id);
-      ordersCounter.labels('FAILED').inc();
-      
-      // Fast failure if circuit is OPEN
-      if (paymentBreaker.opened) {
-         return res.status(503).json({ error: "Payment system unavailable, try again later" });
-      }
-      return res.status(502).json({ error: 'Payment failed' });
-    }
-  } catch (erro) {
-    db.prepare('UPDATE orders SET status = ? WHERE id = ?').run('FAILED', compra.id);
-    return res.status(502).json({ error: 'Payment failed' });
+    await inventoryCall('reserve', compra); //inventory reserves the requested tickets for this order
+  } catch (error) {
+    // Explicit 4xx rejection means no reservation. Network/5xx outcomes are uncertain.
+    const rejected = error.httpStatus >= 400 && error.httpStatus < 500;
+    const released = rejected || await compensate(compra);
+    updateOrder(compra, released ? 'FAILED' : 'COMPENSATION_PENDING');//if it released it becomes failed, if release fails it becomes compensation pending
+    sagaAborted.inc();
+    finishSaga({outcome:'aborted'});
+    return res.status(rejected ? error.httpStatus : 503).json({error: rejected ? error.message : 'Inventory unavailable', order_id:compra.id, status:compra.status});
   }
 
-  db.prepare('UPDATE orders SET status = ? WHERE id = ?').run('CONFIRMED', compra.id);
-  compra.status = 'CONFIRMED';
-  ordersCounter.labels('CONFIRMED').inc();
+  let paymentResult;
+  try { paymentResult = await paymentBreaker.fire(compra); } //makepaymentcall(compra) through circuit breaker
+  catch (error) { paymentResult = {fallback:true}; } // if circuit open or call fails
+  if (paymentResult?.fallback) {  //compensate, release the tickets
+    const released = await compensate(compra); //release tickets
+    updateOrder(compra, released ? 'FAILED' : 'COMPENSATION_PENDING'); // success = FAILED otherwise COMPENSATION_PENDING
+    sagaAborted.inc();
+    finishSaga({outcome:'aborted'});
+    return res.status(paymentBreaker.opened ? 503 : 502).json({ //503 if circuit open 502 if closed
+      error: paymentBreaker.opened ? 'Payment system unavailable, try again later' : 'Payment failed',
+      order_id:compra.id, status:compra.status
+    });
+  }
+  // Payment succeeded: do not release its tickets if confirmation/notification fails.
+  try { updateOrder(compra, 'CONFIRMED'); } //saves confirmed status in orders db
+  catch (error) { // if db update fails
+    console.error('Paid order requires reconciliation:', compra.id, error.message);
+    finishSaga({outcome:'reconciliation_required'});
+    return res.status(500).json({error:'Payment succeeded but order confirmation failed', order_id:compra.id});
+  }
+  sagaSuccess.inc();
+  finishSaga({outcome:'success'});
 
   //publishes order
   try {
     await publicarCompra(compra);
   } catch (erro) {
     console.error('Erro ao publicar a compra:', erro.message);
-    try {
-      db.prepare('UPDATE orders SET status = ? WHERE id = ?').run('FAILED', compra.id);
-      ordersCounter.labels('FAILED').inc();
-    } catch (erro) {
-      console.error('Erro ao atualizar o estado da compra:', erro.message);
-    }
+    // Keep the paid purchase CONFIRMED; publication failure needs reconciliation.
     return res.status(503).json({
       error: 'Não foi possível confirmar a publicação da compra no RabbitMQ',
       order_id: compra.id

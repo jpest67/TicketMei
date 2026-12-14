@@ -24,9 +24,12 @@ kind: Service
 metadata:
   name: catalog
   namespace: ticketmei
+  labels:
+    app: catalog
 spec:
   selector:
     app: catalog
   ports:
-    - port: 8001
+    - name: metrics
+      port: 8001
       targetPort: 8001

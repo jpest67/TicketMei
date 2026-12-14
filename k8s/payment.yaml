@@ -5,6 +5,8 @@ metadata:
   namespace: ticketmei
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: payment
@@ -15,20 +17,42 @@ spec:
     spec:
       containers:
       - name: payment
-        image: payment:latest
-        imagePullPolicy: Never
+        # Placeholder: the publishing workflow replaces this with the Git SHA.
+        image: ghcr.io/jpest67/ticketmei-payment:pending-build
         ports:
         - containerPort: 8004
+        volumeMounts:
+        - name: data
+          mountPath: /app/data
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: payment-data
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: payment
   namespace: ticketmei
+  labels:
+    app: payment
 spec:
   selector:
     app: payment
   ports:
-  - protocol: TCP
+  - name: metrics
+    protocol: TCP
     port: 8004
     targetPort: 8004
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: payment-data
+  namespace: ticketmei
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
