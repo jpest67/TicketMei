@@ -4,6 +4,8 @@ metadata:
   name: api-gateway
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: api-gateway
@@ -22,6 +24,13 @@ spec:
       containers:
         - name: api-gateway
           image: ghcr.io/jpest67/ticketmei-api-gateway:cbc7b667d98ef15033de190ae53a6e2774e66ce7
+          resources:
+            limits:
+              cpu: 150m
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

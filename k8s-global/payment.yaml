@@ -18,6 +18,13 @@ spec:
       - name: payment
         # Placeholder: the publishing workflow replaces this with the Git SHA.
         image: ghcr.io/jpest67/ticketmei-payment:cbc7b667d98ef15033de190ae53a6e2774e66ce7
+        resources:
+          limits:
+            cpu: 150m
+            memory: 256Mi
+          requests:
+            cpu: 50m
+            memory: 64Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

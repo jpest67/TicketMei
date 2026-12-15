@@ -3,6 +3,9 @@ kind: Deployment
 metadata:
   name: redis
 spec:
+  replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: redis
@@ -21,6 +24,13 @@ spec:
       containers:
       - name: redis
         image: redis:alpine
+        resources:
+          limits:
+            cpu: 150m
+            memory: 256Mi
+          requests:
+            cpu: 50m
+            memory: 64Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:
