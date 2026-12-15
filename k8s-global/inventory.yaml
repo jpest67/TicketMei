@@ -28,10 +28,11 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /app/data
+              subPath: inventory
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: inventory-data
+            claimName: app-shared-storage
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -54,17 +55,4 @@ spec:
     - name: metrics
       port: 8005
       targetPort: 8005
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: inventory-data
-  annotations:
-    argocd.argoproj.io/sync-options: Prune=false
-spec:
-  accessModes:
-    - ReadWriteMany
-  storageClassName: nfs-csi
-  resources:
-    requests:
-      storage: 128Mi
+

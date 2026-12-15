@@ -42,10 +42,11 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /usr/src/app/data
+              subPath: notification
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: notification-data
+            claimName: app-shared-storage
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -68,17 +69,4 @@ spec:
     - name: metrics
       port: 8003
       targetPort: 8003
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: notification-data
-  annotations:
-    argocd.argoproj.io/sync-options: Prune=false
-spec:
-  accessModes:
-    - ReadWriteMany
-  storageClassName: nfs-csi
-  resources:
-    requests:
-      storage: 128Mi
+

@@ -42,10 +42,11 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /app/data
+              subPath: order
       volumes:
         - name: data
           persistentVolumeClaim:
-            claimName: order-data
+            claimName: app-shared-storage
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -68,17 +69,3 @@ spec:
     - name: metrics
       port: 8002
       targetPort: 8002
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: order-data
-  annotations:
-    argocd.argoproj.io/sync-options: Prune=false
-spec:
-  accessModes:
-    - ReadWriteMany
-  storageClassName: nfs-csi
-  resources:
-    requests:
-      storage: 128Mi
