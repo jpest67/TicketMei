@@ -10,15 +10,17 @@ const port = 8003;
 //create file and function to save notif - probably should bring data out of catalog in future idk
 const dataFolder = path.join(__dirname, 'data');
 fs.mkdirSync(dataFolder, { recursive: true });
-const logFile = path.join(dataFolder, 'notification_logs.json');
+const logFile = path.join(dataFolder, 'notification_logs.jsonl');
 if (!fs.existsSync(logFile)) {
-  fs.writeFileSync(logFile, '[]');
+  const oldLogFile = path.join(dataFolder, 'notification_logs.json');
+  const registos = fs.existsSync(oldLogFile)
+    ? JSON.parse(fs.readFileSync(oldLogFile, 'utf8'))
+    : [];
+  fs.writeFileSync(logFile, registos.map(registo => JSON.stringify(registo) + '\n').join(''));
 }
 
 function guardarNotificacao(notificacao) {
-  const registos = JSON.parse(fs.readFileSync(logFile, 'utf8'));
-  registos.push(notificacao);
-  fs.writeFileSync(logFile, JSON.stringify(registos, null, 2));
+  fs.appendFileSync(logFile, JSON.stringify(notificacao) + '\n');
 }
 
 
@@ -43,7 +45,7 @@ app.get('/metrics', async (req, res) => {
 
 async function connectRabbitMQ() {
   try {
-    const connection = await amqp.connect('amqp://rabbitmq:5672');
+    const connection = await amqp.connect(rabbitMqConnectionOptions());
     const channel = await connection.createChannel();
     const queue = 'order_created';
 
@@ -65,7 +67,7 @@ async function connectRabbitMQ() {
             };
             guardarNotificacao(notificacao);
             console.log(JSON.stringify(notificacao));
-            notificationsProcessedTotal.inc({ status: 'SENT' });
+            notificationsProcessedTotal.inc({ status: 'SENT' }); //simulation
             channel.ack(msg);
           } catch (error) {
             console.error('Erro ao registar a notificação:', error.message);
@@ -81,6 +83,28 @@ async function connectRabbitMQ() {
     console.error("Connection error, retrying in 5 seconds...", error.message);
     setTimeout(connectRabbitMQ, 5000);
   }
+}
+
+function rabbitMqConnectionOptions() {
+  if (process.env.RABBITMQ_URL) return process.env.RABBITMQ_URL;
+
+  const hostname = process.env.RABBITMQ_HOST;
+  if (!hostname) return 'amqp://rabbitmq:5672';
+
+  const username = process.env.RABBITMQ_USER;
+  const password = process.env.RABBITMQ_PASSWORD;
+  if (!username || !password) {
+    throw new Error('RABBITMQ_USER and RABBITMQ_PASSWORD are required when RABBITMQ_HOST is set');
+  }
+
+  return {
+    protocol: 'amqp',
+    hostname,
+    port: Number(process.env.RABBITMQ_PORT || 5672),
+    username,
+    password,
+    vhost: process.env.RABBITMQ_VHOST || '/'
+  };
 }
 
 app.listen(port, () => {

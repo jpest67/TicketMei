@@ -1,0 +1,5 @@
+# Only for the 1000 simultaneous checkout test; normal limit remains 5/IP/s.
+services:
+  api-gateway:
+    environment:
+      ORDER_RATE_LIMIT: "2000"

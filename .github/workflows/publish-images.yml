@@ -8,6 +8,8 @@ on:
       - 'catalog/**'
       - 'order/**'
       - 'notification/**'
+      - 'payment/**'
+      - 'inventory/**'
       - '.github/workflows/publish-images.yml'
   workflow_dispatch:
 
@@ -20,7 +22,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate:
+    uses: ./.github/workflows/testes.yml
+
   publish:
+    needs: validate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -38,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)
-          for service in api-gateway catalog order notification; do
+          for service in api-gateway catalog order notification payment inventory; do
             manifest="k8s/$service.yaml"
             if [ "$service" = catalog ]; then
               manifest=k8s/catalog.yml
@@ -57,8 +63,16 @@ jobs:
             fi
             docker build -t "$image:$sha" "$service"
             docker push "$image:$sha"
-            sed -i "s|image: $image:.*|image: $image:$sha|" "$manifest"
-            git add "$manifest"
+            global_manifest="k8s-global/$service.yaml"
+            if [ "$service" = catalog ]; then
+              global_manifest=k8s-global/catalog.yml
+            fi
+            for target_manifest in "$manifest" "$global_manifest"; do
+              if [ -f "$target_manifest" ]; then
+                sed -i "s|image: $image:.*|image: $image:$sha|" "$target_manifest"
+                git add "$target_manifest"
+              fi
+            done
           done
 
       - name: Publish updated manifest tags

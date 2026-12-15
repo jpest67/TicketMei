@@ -6,8 +6,6 @@ services:
 
   api-gateway:
     build: ./api-gateway
-    environment:
-      ALLOW_K6_BYPASS: "true"
     ports:
       - "8000:8000"
     depends_on:
@@ -16,6 +14,8 @@ services:
 
   order:
     build: ./order
+    environment:
+      SQLITE_WAL: "true"
     ports:
       - "8002:8002"
     volumes:
@@ -74,8 +74,17 @@ services:
       
   payment:
     build: ./payment
+    environment:
+      SQLITE_WAL: "true"
     ports:
       - "8004:8004"
+
+  inventory:
+    build: ./inventory
+    ports:
+      - "8005:8005"
+    volumes:
+      - inventory-data:/app/data
 
   redis:
     image: redis:alpine
@@ -86,3 +95,4 @@ services:
 volumes:
   order-data:
   notification-data:
+  inventory-data:

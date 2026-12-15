@@ -42,6 +42,8 @@ kind: Service
 metadata:
   name: rabbitmq
   namespace: ticketmei
+  labels:
+    app: rabbitmq
 spec:
   selector:
     app: rabbitmq
@@ -52,7 +54,7 @@ spec:
     - name: port-15672
       port: 15672
       targetPort: 15672
-    - name: port-15692
+    - name: metrics
       port: 15692
       targetPort: 15692
 ---
