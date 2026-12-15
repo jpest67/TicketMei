@@ -17,7 +17,7 @@ spec:
       containers:
       - name: payment
         # Placeholder: the publishing workflow replaces this with the Git SHA.
-        image: ghcr.io/jpest67/ticketmei-payment:pending-build
+        image: ghcr.io/jpest67/ticketmei-payment:cbc7b667d98ef15033de190ae53a6e2774e66ce7
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

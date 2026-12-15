@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: catalog
-          image: ghcr.io/jpest67/ticketmei-catalog:a691987221187409b41811fd475563ceb3ebab61
+          image: ghcr.io/jpest67/ticketmei-catalog:cbc7b667d98ef15033de190ae53a6e2774e66ce7
           ports:
             - containerPort: 8001
 ---
